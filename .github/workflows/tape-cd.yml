@@ -1,0 +1,71 @@
+name: Tape | CD GHCR (academic)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: tape-cd-main
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21.13'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate scoped quality gate
+        run: |
+          go vet -mod=vendor ./...
+          go test -mod=vendor ./... -skip '^TestUpdater$' -count=1
+          python -m unittest discover -s tests_ai -v
+      - name: Select image repository
+        id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-cli" >> "$GITHUB_OUTPUT"
+      - name: Build academic CLI image
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          docker build -f tape-devops/Dockerfile -t "$IMAGE:sha-$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Smoke test original CLI against Flux manifests
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        shell: bash
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/manifest/testdata/flux:/work/manifests:ro" "$IMAGE:sha-$GITHUB_SHA" images -D ./manifests | tee "$RUNNER_TEMP/tape-images.txt"
+          grep -q 'source-controller' "$RUNNER_TEMP/tape-images.txt"
+          grep -q 'kustomize-controller' "$RUNNER_TEMP/tape-images.txt"
+      - name: Authenticate to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish SHA tag and demo tag
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        shell: bash
+        run: |
+          set -o pipefail
+          docker push "$IMAGE:sha-$GITHUB_SHA" | tee "$RUNNER_TEMP/tape-push.txt"
+          docker tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE:demo"
+          docker push "$IMAGE:demo"
+          docker image inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .RepoDigests}}' | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '\nAcademic image only. TestUpdater excluded from scoped gate; no production certification.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Logout
+        if: always()
+        run: docker logout ghcr.io

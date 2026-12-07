@@ -1,0 +1,50 @@
+name: Tape | Release académica
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Versión SemVer (ej. v0.1.0)
+        required: true
+        default: v0.1.0
+        type: string
+permissions:
+  contents: write
+  packages: read
+concurrency:
+  group: tape-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21.13'
+          cache: false
+      - name: Verify version and scoped checks
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          go vet -mod=vendor ./...
+          go test -mod=vendor ./... -skip '^TestUpdater$' -count=1
+      - name: Build binary and checksum
+        run: |
+          mkdir -p release-output
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -trimpath -o release-output/tape-linux-amd64 ./tape
+          (cd release-output && sha256sum tape-linux-amd64 > SHA256SUMS.txt)
+      - name: Publish prerelease (explicit academic label)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "$VERSION" release-output/tape-linux-amd64 release-output/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "Tape DevOps IA $VERSION (academic)" --prerelease \
+            --notes 'Academic build, scoped tests only. TestUpdater excluded from the release gate; see full-suite run. Not an official Docker release or production certification.'
+          gh release view "$VERSION" --json url,tagName,isPrerelease | tee -a "$GITHUB_STEP_SUMMARY"

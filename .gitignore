@@ -1,0 +1,14 @@
+
+# Tape DevOps IA - generated files
+__pycache__/
+*.pyc
+.env
+.env.*
+/reports/
+/_site/
+/release-output/
+/tape-linux
+/tape_estado.json
+/demo_oci/
+/demo_extraido/
+/tape_extraido/

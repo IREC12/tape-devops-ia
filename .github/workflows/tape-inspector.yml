@@ -1,0 +1,48 @@
+name: Tape | Inspector GHCR
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Etiqueta de la imagen (demo o sha-COMMIT)
+        type: string
+        required: true
+        default: demo
+permissions:
+  contents: read
+  packages: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Login GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Pull and run original CLI
+        env:
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}-cli:$TAG"
+          mkdir -p reports/inspector
+          docker pull "$IMAGE"
+          docker image inspect "$IMAGE" > reports/inspector/image.json
+          docker image inspect "$IMAGE" --format '{{json .RepoDigests}}' | tee reports/inspector/digests.txt
+          docker run --rm -v "$PWD/manifest/testdata/flux:/work/manifests:ro" "$IMAGE" images -D ./manifests 2>&1 | tee reports/inspector/images.txt
+          grep -q 'source-controller' reports/inspector/images.txt
+          grep -q 'kustomize-controller' reports/inspector/images.txt
+          { echo '## Digest de la imagen GHCR'; echo '```'; cat reports/inspector/digests.txt; echo '```'; echo '## Salida real de Tape'; echo '```'; head -n 70 reports/inspector/images.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tape-inspector
+          path: reports/inspector/
+      - if: always()
+        run: docker logout ghcr.io

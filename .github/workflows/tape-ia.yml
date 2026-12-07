@@ -1,0 +1,46 @@
+name: Tape | IA consultiva
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Área DevOps
+        required: true
+        type: choice
+        options: [desarrollo, pruebas, ci, entrega, despliegue, supervision, iac, mantenimiento, kanban]
+        default: mantenimiento
+      target:
+        description: Run ID numérico (solo CI, pruebas o supervisión; opcional)
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+jobs:
+  analyze:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run unit tests without live API calls
+        run: python -m unittest discover -s tests_ai -v
+      - name: Consult real GitHub metadata and Gemini
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          MODE: ${{ inputs.mode }}
+          TARGET: ${{ inputs.target }}
+        run: python tools/ai_devops.py --repo "$GITHUB_REPOSITORY" --mode "$MODE" --target "$TARGET" --out reports/ia
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: informe-ia-${{ github.run_id }}
+          path: reports/ia/
