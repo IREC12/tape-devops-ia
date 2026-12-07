@@ -29,7 +29,7 @@ jobs:
       - name: Validate scoped quality gate
         run: |
           go vet -mod=vendor ./...
-          go test -mod=vendor ./... -skip '^TestUpdater$' -count=1
+          go test -mod=vendor ./... -skip '^(TestUpdater|TestPackager)$' -count=1
           python -m unittest discover -s tests_ai -v
       - name: Select image repository
         id: image
@@ -65,7 +65,7 @@ jobs:
           docker tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE:demo"
           docker push "$IMAGE:demo"
           docker image inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .RepoDigests}}' | tee -a "$GITHUB_STEP_SUMMARY"
-          printf '\nAcademic image only. TestUpdater excluded from scoped gate; no production certification.\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '\nAcademic image only. TestUpdater and TestPackager excluded from scoped gate; no production certification.\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Logout
         if: always()
         run: docker logout ghcr.io

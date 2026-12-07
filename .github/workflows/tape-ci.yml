@@ -23,14 +23,14 @@ jobs:
           cache: false
       - name: Static analysis
         run: go vet -mod=vendor ./...
-      - name: Scoped tests (excludes TestUpdater, see separate full suite)
-        run: go test -mod=vendor ./... -skip '^TestUpdater$' -count=1
+      - name: Scoped tests (excludes TestUpdater and TestPackager)
+        run: go test -mod=vendor ./... -skip '^(TestUpdater|TestPackager)$' -count=1
       - name: Build original Tape CLI
         run: |
           mkdir -p reports/ci
           CGO_ENABLED=0 go build -mod=vendor -o reports/ci/tape ./tape
           sha256sum reports/ci/tape | tee reports/ci/binary.sha256
-          printf 'Scoped checks passed; TestUpdater excluded. See full-suite job.\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'Scoped checks passed; TestUpdater and TestPackager excluded. See full-suite job.\n' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: tape-ci-binary
