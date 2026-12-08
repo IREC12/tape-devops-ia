@@ -11,7 +11,7 @@ import (
 )
 
 type (
-	InspectIndexManifest func(*types.Image, oci.ImageIndex, *oci.IndexManifest) error
+	InspectIndexManifest func(*types.Image, oci.ImageIndex, *oci.IndexManifest, oci.Image) error
 	Resolver             interface {
 		ResolveDigests(context.Context, *types.ImageList) error
 		FindRelatedTags(context.Context, *types.ImageList) (*types.ImageList, error)
@@ -98,17 +98,19 @@ func (c *RegistryResolver) FindRelatedFromIndecies(ctx context.Context, images *
 	manifests := types.NewImageList(images.Dir())
 	for i := range images.Items() {
 		image := images.Items()[i]
-		imageIndex, indexManifest, _, err := c.GetIndexOrImage(ctx, image.Ref(true))
+		imageIndex, indexManifest, singleImage, err := c.GetIndexOrImage(ctx, image.Ref(true))
 		if err != nil {
 			return nil, nil, err
 		}
 		if inspect != nil {
-			if err := inspect(&image, imageIndex, indexManifest); err != nil {
+			if err := inspect(&image, imageIndex, indexManifest, singleImage); err != nil {
 				return nil, nil, err
 			}
 		}
 		if indexManifest == nil {
-			return nil, nil, fmt.Errorf("unexpected: FindRelatedFromIndecies is called on image %q which doesn't have index manifest", image.Ref(true))
+			// A single-platform manifest has no child manifests; its related tags
+			// were already collected by FindRelatedTags.
+			continue
 		}
 		for i := range indexManifest.Manifests {
 			manifest := indexManifest.Manifests[i]

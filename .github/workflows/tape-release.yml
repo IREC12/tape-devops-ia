@@ -2,6 +2,11 @@ name: Tape | Release académica
 on:
   workflow_dispatch:
     inputs:
+      acknowledge_risk:
+        description: 'I reviewed unresolved security findings; experimental prerelease only'
+        type: boolean
+        required: true
+        default: false
       version:
         description: Versión SemVer (ej. v0.1.0)
         required: true
@@ -15,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.acknowledge_risk == true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,13 +32,15 @@ jobs:
         with:
           go-version: '1.21.13'
           cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Verify version and scoped checks
         env:
           VERSION: ${{ inputs.version }}
         run: |
           [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          go vet -mod=vendor ./...
-          go test -mod=vendor ./... -skip '^TestUpdater$' -count=1
+          bash tape-devops/validate-scoped.sh
       - name: Build binary and checksum
         run: |
           mkdir -p release-output
@@ -46,5 +53,5 @@ jobs:
         run: |
           gh release create "$VERSION" release-output/tape-linux-amd64 release-output/SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "Tape DevOps IA $VERSION (academic)" --prerelease \
-            --notes 'Academic build, scoped tests only. TestUpdater excluded from the release gate; see full-suite run. Not an official Docker release or production certification.'
+            --notes 'Experimental academic build. Local-only tests; five external integration groups outside scope. Known security findings remain unresolved. Not an official Docker release or production certification.'
           gh release view "$VERSION" --json url,tagName,isPrerelease | tee -a "$GITHUB_STEP_SUMMARY"

@@ -75,6 +75,10 @@ def collect(repo, mode, target='', token=None):
         base['issues_muestra'] = [pick(i, ('number','title','state','html_url','updated_at')) for i in items]
         base['cantidad_muestra'] = len(items)
         base['alcance'] += ' La muestra de issues no equivale al total del repositorio.'
+        if mode == 'mantenimiento':
+            runs=gh(repo, '/actions/workflows/tape-security.yml/runs?per_page=5',token)['workflow_runs']
+            base['seguridad_runs']=[pick(r,('id','name','status','conclusion','head_sha','html_url','updated_at')) for r in runs]
+            base['alcance'] += ' Seguridad: estados del escáner, no detalle ni recuento de vulnerabilidades.'
     elif mode == 'desarrollo':
         base['pull_requests'] = [pick(i, ('number','title','state','html_url','updated_at')) for i in gh(repo,'/pulls?state=all&per_page=15',token)]
     elif mode == 'iac':
@@ -88,7 +92,10 @@ def collect(repo, mode, target='', token=None):
 
 
 def parse_analysis(response):
-    candidate = response.get('candidates', [{}])[0]
+    candidates = response.get('candidates') or []
+    if not candidates:
+        raise ValueError('Gemini no devolvió candidatos')
+    candidate = candidates[0]
     if candidate.get('finishReason') != 'STOP':
         raise ValueError('Respuesta de Gemini incompleta o bloqueada')
     text = ''.join(p.get('text','') for p in candidate.get('content',{}).get('parts',[]) if not p.get('thought'))
@@ -96,6 +103,38 @@ def parse_analysis(response):
     if not isinstance(data, dict) or any(not isinstance(data.get(k),list) or not all(isinstance(v,str) and v.strip() for v in data[k]) for k in FIELDS):
         raise ValueError('Esquema del informe inválido')
     return {k:[v[:800] for v in data[k][:8]] for k in FIELDS}
+
+
+def choose_model(key, configured=None):
+    # An explicitly configured model is never silently replaced. Otherwise select
+    # a text Flash model advertised for this API key; no hardcoded future ID.
+    if not key:
+        raise ValueError('Falta GEMINI_API_KEY')
+    if configured:
+        if not re.fullmatch(r'gemini-[A-Za-z0-9.-]+',configured):
+            raise ValueError('GEMINI_MODEL inválido')
+        return configured
+    from urllib.parse import urlencode
+    models = []
+    token = None
+    for _ in range(10):
+        params = {'pageSize':100}
+        if token:
+            params['pageToken'] = token
+        page = request_json('https://generativelanguage.googleapis.com/v1beta/models?'+urlencode(params), {'x-goog-api-key':key})
+        models.extend(page.get('models',[]))
+        token = page.get('nextPageToken')
+        if not token:
+            break
+    candidates=[]
+    for m in models:
+        ident=m.get('name','').removeprefix('models/')
+        match=re.fullmatch(r'gemini-(\d+(?:\.\d+)*)-flash(?:-lite)?',ident)
+        if match and 'generateContent' in m.get('supportedGenerationMethods',[]):
+            candidates.append((tuple(int(x) for x in match.group(1).split('.')),not ident.endswith('-lite'),ident))
+    if not candidates:
+        raise RuntimeError('No se encontró un modelo Gemini Flash de texto estable; configura GEMINI_MODEL con un ID accesible.')
+    return max(candidates)[2]
 
 
 def analyze(evidence, key, model):
@@ -149,7 +188,9 @@ def main():
     report={'estado':'ERROR','fecha_utc':dt.datetime.now(dt.timezone.utc).isoformat()}
     try:
         report['evidencia']=collect(args.repo,args.mode,args.target,os.getenv('GITHUB_TOKEN'))
-        report['analisis'],report['modelo']=analyze(report['evidencia'],os.getenv('GEMINI_API_KEY'),os.getenv('GEMINI_MODEL') or 'gemini-3.5-flash')
+        key=os.getenv('GEMINI_API_KEY')
+        model=choose_model(key,os.getenv('GEMINI_MODEL'))
+        report['analisis'],report['modelo']=analyze(report['evidencia'],key,model)
         report['estado']='IA_REAL_EJECUTADA'
     except (RuntimeError, ValueError, KeyError, IndexError, TypeError) as e:
         # No imprimir respuestas HTTP ni cabeceras con secretos.

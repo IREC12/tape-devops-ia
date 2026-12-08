@@ -73,6 +73,9 @@ func (c *TapePackageCommand) Execute(args []string) error {
 	if err := loader.Load(); err != nil {
 		return fmt.Errorf("failed to load manifests: %w", err)
 	}
+	if len(loader.Paths()) == 0 {
+		return fmt.Errorf("no manifests found in %q", c.ManifestDir)
+	}
 	c.tape.log.Debugf("loaded manifests: %v", loader.Paths())
 
 	repoDetected, attreg, err := attest.DetectVCS(c.ManifestDir)

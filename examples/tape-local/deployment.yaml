@@ -1,3 +1,4 @@
+# Fixture exclusivo de empaquetado OCI: contiene una imagen de datos, no una aplicación ejecutable.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

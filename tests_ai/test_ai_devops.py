@@ -16,7 +16,7 @@ class AssistantTests(unittest.TestCase):
         with self.assertRaises(ValueError): ai.collect('owner/repo','mantenimiento')
     @patch('ai_devops.gh')
     def test_issues_exclude_pr(self,mocked):
-        mocked.side_effect=[{'private':False},[{'number':1,'title':'Bug','body':'omit'},{'number':2,'pull_request':{}}]]
+        mocked.side_effect=[{'private':False},[{'number':1,'title':'Bug','body':'omit'},{'number':2,'pull_request':{}}],{'workflow_runs':[]}]
         data=ai.collect('owner/repo','mantenimiento')
         self.assertEqual(data['cantidad_muestra'],1)
         self.assertNotIn('body',data['issues_muestra'][0])
@@ -42,6 +42,21 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(result,data)
         self.assertNotIn('fake-key',mocked.call_args.args[0])
         self.assertEqual(model,'gemini-test')
+    @patch('ai_devops.request_json')
+    def test_model_selection(self, mocked):
+        mocked.return_value={'models':[
+            {'name':'models/gemini-2.5-flash','supportedGenerationMethods':['generateContent']},
+            {'name':'models/gemini-3.5-flash','supportedGenerationMethods':['generateContent']},
+            {'name':'models/gemini-4.0-flash-preview','supportedGenerationMethods':['generateContent']},
+            {'name':'models/gemini-4.0-flash','supportedGenerationMethods':['embedContent']}]}
+        self.assertEqual(ai.choose_model('fake-key'),'gemini-3.5-flash')
+        self.assertNotIn('fake-key',mocked.call_args.args[0])
+    @patch('ai_devops.request_json')
+    def test_model_override(self, mocked):
+        self.assertEqual(ai.choose_model('fake-key','gemini-test'),'gemini-test')
+        mocked.assert_not_called()
+    def test_empty_candidates(self):
+        with self.assertRaises(ValueError): ai.parse_analysis({'candidates':[]})
     def test_report_files(self):
         with tempfile.TemporaryDirectory() as d:
             ai.write_report(Path(d),{'estado':'ERROR','fecha_utc':'test','error':'HTTP 403'})
