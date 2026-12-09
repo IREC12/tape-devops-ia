@@ -15,18 +15,74 @@ FIELDS = ('hipotesis','recomendaciones','pruebas_sugeridas','riesgos','limites')
 
 
 def request_json(url, headers=None, body=None):
+    import time
+    import random
+    import ssl
+    from urllib.parse import urlsplit
+    from http.client import HTTPException
+
     headers = dict(headers or {})
     headers.setdefault('User-Agent', 'tape-devops-ia')
+
     if body is not None:
         headers['Content-Type'] = 'application/json'
         body = json.dumps(body).encode('utf-8')
-    try:
-        with urlopen(Request(url, data=body, headers=headers), timeout=60) as r:
-            return json.load(r)
-    except HTTPError as e:
-        raise RuntimeError(f'API HTTP {e.code}; revisa permisos, cuota o modelo') from None
-    except (URLError, TimeoutError):
-        raise RuntimeError('No se pudo conectar a la API') from None
+
+    endpoint = urlsplit(url)
+    gemini = endpoint.hostname == 'generativelanguage.googleapis.com'
+
+    if gemini:
+        if endpoint.path.endswith(':generateContent'):
+            model = endpoint.path.split('/')[-1].split(':')[0]
+            operation = 'Gemini generateContent: ' + model
+        else:
+            operation = 'Gemini models.list'
+    else:
+        operation = 'GitHub API'
+
+    attempts = 3 if gemini else 1
+    retry_codes = {408, 429, 500, 502, 503, 504}
+
+    for attempt in range(1, attempts + 1):
+
+        print(
+            f'{operation}: intento {attempt}/{attempts}',
+            flush=True
+        )
+
+        retry = False
+
+        try:
+            req = Request(url, data=body, headers=headers)
+
+            with urlopen(req, timeout=60) as response:
+                return json.load(response)
+
+        except HTTPError as error:
+            detail = f'HTTP {error.code}'
+            retry = error.code in retry_codes
+            error.close()
+
+        except (URLError, TimeoutError, ConnectionError,
+                HTTPException, ssl.SSLError) as error:
+
+            reason = getattr(error, 'reason', error)
+
+            detail = type(reason).__name__
+            retry = not isinstance(reason, ssl.SSLError)
+
+        print(f'{operation}: {detail}', flush=True)
+
+        if not retry or attempt == attempts:
+            raise RuntimeError(
+                f'{operation}: {detail}; '
+                f'intentos realizados: {attempt}'
+            ) from None
+
+        delay = 2 ** attempt + random.uniform(0, 1)
+
+        print(f'Reintento en {delay:.1f} segundos', flush=True)
+        time.sleep(delay)
 
 
 def gh(repo, path='', token=None):
