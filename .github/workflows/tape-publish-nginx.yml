@@ -1,0 +1,145 @@
+name: Tape | Publicar OCI Nginx
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Descargar Tape
+        run: |
+          docker pull ghcr.io/irec12/tape-devops-ia-cli:demo
+          ID=$(docker create ghcr.io/irec12/tape-devops-ia-cli:demo)
+          docker cp "$ID:/usr/local/bin/tape" /tmp/tape
+          docker rm "$ID"
+          chmod +x /tmp/tape
+
+      - name: Preparar registro y Nginx
+        run: |
+          docker run -d --name registry -p 127.0.0.1:5000:5000 registry:2
+          for n in $(seq 1 30); do
+            curl -fsS http://localhost:5000/v2/ && break
+            sleep 1
+          done
+          curl -fsS http://localhost:5000/v2/
+          docker pull --platform linux/amd64 nginx:alpine
+          docker tag nginx:alpine localhost:5000/tape-nginx:demo
+          docker push localhost:5000/tape-nginx:demo
+
+      - name: Crear manifiesto Kubernetes
+        run: |
+          mkdir -p demo-nginx
+
+          cat > demo-nginx/deployment.yaml <<'EOF'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: tape-nginx
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: tape-nginx
+            template:
+              metadata:
+                labels:
+                  app: tape-nginx
+              spec:
+                containers:
+                  - name: nginx
+                    image: localhost:5000/tape-nginx:demo
+                    ports:
+                      - containerPort: 80
+          EOF
+
+          git add demo-nginx/deployment.yaml
+          git -c user.name="Tape Demo" \
+              -c user.email="demo@example.com" \
+              commit -m "Prepare Nginx OCI demonstration"
+
+      - name: Identificar imagenes
+        run: |
+          /tmp/tape images -D demo-nginx
+
+      - name: Autenticacion GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Crear y publicar OCI con Tape
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+
+          /tmp/tape package \
+            -D demo-nginx \
+            --output-image ghcr.io/irec12/tape-devops-ia-nginx \
+            2>&1 | tee evidence/package.log
+
+          DIGEST=$(sed -nE 's/.*created package.*(sha256:[0-9a-f]{64}).*/\1/p' evidence/package.log | tail -1)
+
+          test -n "$DIGEST"
+
+          REF="ghcr.io/irec12/tape-devops-ia-nginx@$DIGEST"
+
+          echo "$REF" | tee evidence/reference.txt
+          echo "OCI_REF=$REF" >> "$GITHUB_ENV"
+
+      - name: Inspeccionar OCI remoto
+        shell: bash
+        run: |
+          set -o pipefail
+          /tmp/tape view --image "$OCI_REF" \
+            2>&1 | tee evidence/view.log
+
+      - name: Recuperar OCI remoto
+        run: |
+          /tmp/tape pull --image "$OCI_REF" \
+            -D evidence/recovered \
+            --attestations evidence/attestations.jsonl
+
+          cat evidence/recovered/deployment.yaml
+
+          grep -F 'ghcr.io/irec12/tape-devops-ia-nginx' \
+            evidence/recovered/deployment.yaml
+
+          /tmp/tape images -D evidence/recovered
+
+      - name: Generar resumen
+        run: |
+          {
+            echo '## OCI Nginx publicado mediante Tape'
+            echo '### Referencia OCI'
+            echo '```'
+            cat evidence/reference.txt
+            echo '```'
+            echo '### Inspeccion'
+            echo '```'
+            cat evidence/view.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar evidencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tape-nginx-oci
+          path: evidence/
+
+      - name: Cerrar sesion
+        if: always()
+        run: docker logout ghcr.io
