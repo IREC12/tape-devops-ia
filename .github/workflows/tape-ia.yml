@@ -1,4 +1,5 @@
 name: Tape | IA consultiva
+run-name: IA consultiva - ${{ inputs.mode }}
 on:
   workflow_dispatch:
     inputs:
