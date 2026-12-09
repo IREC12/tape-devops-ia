@@ -1,5 +1,5 @@
 # Imagen académica independiente: preserva el Dockerfile original.
-FROM golang:1.21.13-bookworm AS build
+FROM golang:1.26.11-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags='-s -w' -o /out/tape ./tape
