@@ -469,3 +469,5 @@ a particular app needs to be deployed with Helm, Kustomize, or something else.
 
 Tape was directly inspired by [flux push artifact](https://fluxcd.io/flux/cheatsheets/oci-artifacts/). Incidentally, it also resembles
 some of the aspects of CNAB, but it is much smaller in scope.
+
+Prueba de integracion continua: demo-pr-ci-20261209-080323.
