@@ -1,0 +1,57 @@
+name: Tape | Inspector GHCR
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Etiqueta de la imagen (demo o sha-COMMIT)
+        type: string
+        required: true
+        default: demo
+permissions:
+  contents: read
+  packages: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Login GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Pull and run original CLI
+        env:
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}-cli:$TAG"
+          mkdir -p reports/inspector
+          docker pull "$IMAGE"
+          docker image inspect "$IMAGE" > reports/inspector/image.json
+          docker image inspect "$IMAGE" --format '{{json .RepoDigests}}' | tee reports/inspector/digests.txt
+          go build -mod=vendor -o "$RUNNER_TEMP/fixture" ./tape-devops/cmd/fixture
+          "$RUNNER_TEMP/fixture" serve > reports/inspector/registry.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in $(seq 1 30); do curl -fsS http://localhost:5000/v2/ && break; sleep 1; done
+          "$RUNNER_TEMP/fixture" seed
+          docker run --rm --network host -v "$PWD/examples/tape-local:/work/manifests:ro" "$IMAGE" images -D ./manifests 2>&1 | tee reports/inspector/images.txt
+          grep -q 'localhost:5000/tape-fixture:demo@sha256:' reports/inspector/images.txt
+          { echo '## Digest de la imagen GHCR'; echo '```'; cat reports/inspector/digests.txt; echo '```'; echo '## Salida real de Tape'; echo '```'; head -n 70 reports/inspector/images.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tape-inspector
+          path: reports/inspector/
+      - if: always()
+        run: docker logout ghcr.io

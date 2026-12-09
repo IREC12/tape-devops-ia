@@ -1,0 +1,11 @@
+* text=auto
+*.go text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+
+# Preserve exact historical fixture bytes; the test suite checks content digests.
+/manifest/testdata/** -text
+/attest/vcs/git/testdata/** -text

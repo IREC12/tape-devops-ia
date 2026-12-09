@@ -155,20 +155,47 @@ func (c *TapeImagesCommand) CollectInfo(ctx context.Context, images *types.Image
 
 	c.tape.log.Debugf("related images: %#v", related.Items())
 
-	inspectManifest := func(image *types.Image, imageIndex oci.ImageIndex, indexManifest *oci.IndexManifest) error {
+	inspectManifest := func(image *types.Image, imageIndex oci.ImageIndex, indexManifest *oci.IndexManifest, singleImage oci.Image) error {
 		info := outputInfo[image.Ref(true)]
 
-		for _, manifest := range indexManifest.Manifests {
+		if indexManifest == nil {
+			if singleImage == nil {
+				return fmt.Errorf("missing image manifest for %q", image.Ref(true))
+			}
+			manifest, err := singleImage.Manifest()
+			if err != nil {
+				return err
+			}
+			d, err := singleImage.Digest()
+			if err != nil {
+				return err
+			}
+			size, err := singleImage.Size()
+			if err != nil {
+				return err
+			}
+			cfg, err := singleImage.ConfigFile()
+			if err != nil {
+				return err
+			}
 			info.Manifests = append(info.Manifests, imageManifest{
-				Digest:      manifest.Digest,
-				MediaType:   manifest.MediaType,
-				Platform:    manifest.Platform,
-				Size:        manifest.Size,
-				Annotations: manifest.Annotations,
+				Digest: d, MediaType: manifest.MediaType, Size: size, Annotations: manifest.Annotations,
+				Platform: &oci.Platform{OS: cfg.OS, Architecture: cfg.Architecture, Variant: cfg.Variant},
 			})
+		} else {
+			for _, manifest := range indexManifest.Manifests {
+				info.Manifests = append(info.Manifests, imageManifest{
+					Digest:      manifest.Digest,
+					MediaType:   manifest.MediaType,
+					Platform:    manifest.Platform,
+					Size:        manifest.Size,
+					Annotations: manifest.Annotations,
+				})
+			}
+
 		}
 
-		artefacts, _, err := client.FetchFromIndexOrImage(ctx, imageIndex, indexManifest, nil, "application/vnd.in-toto+json")
+		artefacts, _, err := client.FetchFromIndexOrImage(ctx, imageIndex, indexManifest, singleImage, "application/vnd.in-toto+json")
 		if err != nil {
 			return fmt.Errorf("failed to fetch inline attestation: %w", err)
 		}
@@ -416,7 +443,11 @@ func (c *TapeImagesCommand) PrintInfo(ctx context.Context, outputInfo map[string
 			if len(info.Manifests) > 0 {
 				fmt.Printf("  OCI manifests:\n")
 				for _, manifest := range info.Manifests {
-					fmt.Printf("    %s  %s  %s  %d\n", manifest.Digest, manifest.MediaType, manifest.Platform.String(), manifest.Size)
+					platform := "unknown"
+					if manifest.Platform != nil {
+						platform = manifest.Platform.String()
+					}
+					fmt.Printf("    %s  %s  %s  %d\n", manifest.Digest, manifest.MediaType, platform, manifest.Size)
 				}
 			}
 

@@ -1,0 +1,38 @@
+name: Tape | Security
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vulnerability-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Install vulnerability scanner
+        run: GOBIN="$RUNNER_TEMP" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Scan reachable Go vulnerabilities
+        shell: bash
+        run: |
+          mkdir -p reports/security
+          set -o pipefail
+          GOFLAGS=-mod=vendor "$RUNNER_TEMP/govulncheck" ./... 2>&1 | tee reports/security/govulncheck.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tape-security-log
+          path: reports/security/

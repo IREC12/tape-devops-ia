@@ -1,0 +1,11 @@
+.git
+**/__pycache__
+.env
+.env.*
+reports
+_site
+tape-linux
+demo_oci
+demo_extraido
+tape_extraido
+tape_estado.json

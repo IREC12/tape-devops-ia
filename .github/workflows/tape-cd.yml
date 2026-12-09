@@ -1,0 +1,77 @@
+name: Tape | CD GHCR (academic)
+on:
+  workflow_dispatch:
+    inputs:
+      acknowledge_risk:
+        description: 'I reviewed security findings; academic/private experimental package only'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: tape-cd-main
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.acknowledge_risk == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate local-only quality gate
+        run: bash tape-devops/validate-scoped.sh
+      - name: Select image repository
+        id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-cli" >> "$GITHUB_OUTPUT"
+      - name: Build academic CLI image
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          docker build -f tape-devops/Dockerfile -t "$IMAGE:sha-$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Smoke test original CLI with local OCI fixture
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -mod=vendor -o "$RUNNER_TEMP/fixture" ./tape-devops/cmd/fixture
+          "$RUNNER_TEMP/fixture" serve > "$RUNNER_TEMP/fixture-registry.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in $(seq 1 30); do curl -fsS http://localhost:5000/v2/ && break; sleep 1; done
+          "$RUNNER_TEMP/fixture" seed
+          docker run --rm --network host -v "$PWD/examples/tape-local:/work/manifests:ro" "$IMAGE:sha-$GITHUB_SHA" images -D ./manifests 2>&1 | tee "$RUNNER_TEMP/tape-images.txt"
+          grep -q 'localhost:5000/tape-fixture:demo@sha256:' "$RUNNER_TEMP/tape-images.txt"
+      - name: Authenticate to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish SHA tag and demo tag
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        shell: bash
+        run: |
+          set -o pipefail
+          docker push "$IMAGE:sha-$GITHUB_SHA" | tee "$RUNNER_TEMP/tape-push.txt"
+          docker tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE:demo"
+          docker push "$IMAGE:demo"
+          docker image inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .RepoDigests}}' | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '\nAcademic experimental image. Explicit local-only gate; five external integration groups outside scope. Security findings unresolved; not production-certified.\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Logout
+        if: always()
+        run: docker logout ghcr.io

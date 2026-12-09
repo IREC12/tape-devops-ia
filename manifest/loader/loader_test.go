@@ -51,3 +51,18 @@ func makeLoaderTest(tc testdata.TestCase) func(t *testing.T) {
 		g.Expect(mrmTimestamp1).To(Equal(mrmTimestamp2))
 	}
 }
+
+// Regression: callers may provide absolute paths (e.g. mounted Docker paths).
+func TestAbsoluteManifestDirectory(t *testing.T) {
+	g := NewWithT(t)
+	path, err := filepath.Abs("../testdata/flux")
+	g.Expect(err).NotTo(HaveOccurred())
+	l := NewRecursiveManifestDirectoryLoader(path)
+	g.Expect(l.Load()).To(Succeed())
+	t.Cleanup(func() {
+		if err := l.Cleanup(); err != nil {
+			t.Error(err)
+		}
+	})
+	g.Expect(l.Paths()).To(HaveLen(2))
+}

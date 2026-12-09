@@ -1,0 +1,19 @@
+# Fixture exclusivo de empaquetado OCI: contiene una imagen de datos, no una aplicación ejecutable.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tape-fixture
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tape-fixture
+  template:
+    metadata:
+      labels:
+        app: tape-fixture
+    spec:
+      containers:
+        - name: fixture
+          image: localhost:5000/tape-fixture:demo
+          command: ["sh", "-c", "sleep 3600"]

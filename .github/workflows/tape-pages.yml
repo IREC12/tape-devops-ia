@@ -1,0 +1,49 @@
+name: Tape | Dashboard Pages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['dashboard/**', 'tools/generar_dashboard.py', 'tools/ai_devops.py', '.github/workflows/tape-pages.yml']
+  schedule:
+    - cron: '23 10 * * *'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tape-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests_ai -v
+      - name: Generate public dashboard from real API
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python tools/generar_dashboard.py --repo "$GITHUB_REPOSITORY" --out _site
+          test -s _site/index.html
+          test -s _site/data/dashboard.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

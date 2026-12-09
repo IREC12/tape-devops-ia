@@ -1,0 +1,33 @@
+name: Tape | Real OCI round trip
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build native Tape CLI
+        run: CGO_ENABLED=0 go build -mod=vendor -o "$RUNNER_TEMP/tape" ./tape
+      - name: Build local OCI registry and image fixture
+        run: go build -mod=vendor -o "$RUNNER_TEMP/fixture" ./tape-devops/cmd/fixture
+      - name: Real images, package, view, pull and verification (local fixture)
+        run: bash tape-devops/fixture-roundtrip.sh "$RUNNER_TEMP/tape" "$RUNNER_TEMP/fixture"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tape-oci-roundtrip
+          path: reports/oci/

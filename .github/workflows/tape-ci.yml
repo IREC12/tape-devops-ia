@@ -1,0 +1,59 @@
+name: Tape | CI (local validation)
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controlled:
+    name: Go scoped checks and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build original Tape CLI (independent of tests)
+        run: |
+          mkdir -p reports/ci
+          CGO_ENABLED=0 go build -mod=vendor -o reports/ci/tape ./tape
+          sha256sum reports/ci/tape | tee reports/ci/binary.sha256
+      - name: Local-only validation (explicit scope)
+        run: bash tape-devops/validate-scoped.sh
+      - name: Build real local registry fixture
+        run: go build -mod=vendor -o "$RUNNER_TEMP/fixture" ./tape-devops/cmd/fixture
+      - name: Real OCI round trip (no external registry)
+        run: bash tape-devops/fixture-roundtrip.sh "$PWD/reports/ci/tape" "$RUNNER_TEMP/fixture"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tape-ci-oci-evidence
+          path: reports/oci/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tape-ci-binary
+          path: reports/ci/
+  python:
+    name: AI and dashboard unit tests (mock APIs)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests_ai -v

@@ -40,7 +40,11 @@ func (l *RecursiveManifestDirectoryLoader) Load() error {
 	l.tempDir = tempDir
 
 	if filepath.IsAbs(l.fromPath) {
-		relPath, err := filepath.Rel("", l.fromPath)
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		relPath, err := filepath.Rel(wd, l.fromPath)
 		if err != nil {
 			return err
 		}
